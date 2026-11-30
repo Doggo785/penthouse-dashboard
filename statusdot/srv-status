@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Status Dot source: prints one JSON line {"state": ..., "tip": ...} for Folio's `srv` word.
+
+Usage: srv-status http://<server>.<tailnet>.ts.net   (the Dashboard's address)
+
+state is ok / degraded / down / maintenance (read from the Dashboard), or unknown when this
+machine itself has no Tailscale or no internet, so a local outage never looks like a server one.
+No AI, no notification: Telegram already alerts.
+"""
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+URL = (sys.argv[1].rstrip("/") + "/data/status.json") if len(sys.argv) > 1 else os.environ["SRV_STATUS_URL"]
+STALE = 180     # seconds without fresh data before the collector is considered stopped
+
+
+def say(state, tip):
+    print(json.dumps({"state": state, "tip": tip}))
+    sys.exit(0)
+
+
+def reachable(url):
+    try:
+        urllib.request.urlopen(url, timeout=5)
+        return True
+    except urllib.error.HTTPError:
+        return True             # any HTTP answer means the internet works
+    except Exception:           # noqa: BLE001
+        return False
+
+
+try:
+    with urllib.request.urlopen(URL, timeout=8) as r:
+        data = json.load(r)
+except Exception:               # noqa: BLE001
+    try:
+        ts = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=5)
+        backend = json.loads(ts.stdout).get("BackendState") if ts.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        backend = None
+    if backend != "Running":
+        say("unknown", "Tailscale disconnected on this machine")
+    if not reachable("https://1.1.1.1"):
+        say("unknown", "no internet on this machine")
+    say("down", "DogPenthouse unreachable")
+
+generated = dt.datetime.fromisoformat(data["generated_at"].replace("Z", "+00:00"))
+age = (dt.datetime.now(dt.timezone.utc) - generated).total_seconds()
+if age > STALE:
+    say("degraded", "Dashboard data %d min old: collector stopped?" % (age // 60))
+ov = data["overall"]
+top = ov["problems"][0] if ov["problems"] else None
+say(ov["status"], "%s · %s — %s" % (ov["word"], top["title"], top["cause"]) if top else
+    "%s · %d days without incident" % (ov["word"], ov["days"]))
