@@ -165,14 +165,14 @@ def overall(svcs, other, t_now, state):
     problems = []
     for s in svcs:
         if s["status"] != "ok":
-            problems.append({"level": s["status"], "title": s["name"], "since": s["since"],
+            problems.append({"key": "svc:" + s["name"], "level": s["status"], "title": s["name"], "since": s["since"],
                              "cause": s["maintenance"] + (" · " + s["cause"] if s["cause"] else "")
                              if s["status"] == "maintenance" else s["cause"], "link": s["link"]})
     live = set()
     for key, level, title, cause, link, *known in other:
         live.add("p:" + key)
         since = _since(state, "p:" + key, t_now)
-        problems.append({"level": level, "title": title, "since": known[0] if known and known[0] else since,
+        problems.append({"key": key, "level": level, "title": title, "since": known[0] if known and known[0] else since,
                          "cause": cause, "link": link})
     for k in [k for k in state.get("since", {}) if k.startswith("p:") and k not in live]:
         state["since"].pop(k)
