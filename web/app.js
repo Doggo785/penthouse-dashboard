@@ -34,7 +34,17 @@ function ago(iso) {
 }
 const sameDay = iso => T(iso).toDateString() === new Date().toDateString();
 const when = iso => !iso ? "—" : sameDay(iso) ? hm(iso) : `${wday(iso)} ${hm(iso)}`;
-const put = (id, html) => { $(id).innerHTML = html; };
+// On a phone each block folds to one summary line (LED + key figure); see SUMMARY and the CSS.
+function put(id, html) {
+  const sec = $(id), f = SUMMARY[id];
+  if (!f) { sec.innerHTML = html; return; }
+  let st, text;
+  try { [st, text] = f(); } catch { [st, text] = ["unknown", "—"]; }
+  const open = isOpen(id, st);
+  sec.classList.toggle("open", open);
+  sec.innerHTML = `<button class="fold" type="button" aria-expanded="${open}" aria-controls="${id}-body" data-status="${st}">
+    ${led(st, st === "down" ? "blink" : "")}<span class="t">${id}</span><span class="sum">${esc(text)}</span></button><div class="body" id="${id}-body">${html}</div>`;
+}
 const bh = (title, right = "") => `<div class="bh"><span class="t">${title}</span><span class="m">${right}</span></div>`;
 
 let S = null, H = null;
@@ -97,8 +107,8 @@ function reqDetail(r) {
 function media() {
   const m = S.media, reqs = m.requests || [], stuck = reqs.filter(r => r.state === "Stuck").length;
   const base = S.links.requests;
-  const rows = reqs.slice(0, 6).map(r => `<div class="row">
-      <span class="badge" style="--c:var(${REQ[r.state]});width:104px;flex:none">${r.state}</span>
+  const rows = reqs.slice(0, 6).map(r => `<div class="row req">
+      <span class="badge" style="--c:var(${REQ[r.state]})">${r.state}</span>
       <span class="grow1">${link(r.link, `<span class="val">${esc(r.title)}</span>`)} <span class="m">${reqDetail(r)}</span></span>
       <span class="m right">${esc(r.who)}</span></div>`).join("");
   const more = reqs.length > 6 ? `<div>${link(base + "/requests", `+${reqs.length - 6} more in Jellyseerr ↗`, "m")}</div>` : "";
@@ -180,7 +190,7 @@ function server() {
     const fresh = d.smart_at && age(d.smart_at) < 7200;
     const smart = d.bad_sectors ? `<span class="badge" style="--c:var(--down)">Disk failing</span>`
       : fresh ? `<span class="badge" style="--c:var(--ok)">SMART ✓</span>` : `<span class="badge" style="--c:var(--ink-3)" title="smartd skips sleeping disks">standby</span>`;
-    return `<div class="row"><span style="width:64px;flex:none">${esc(d.name)}</span><span class="m" style="width:96px;flex:none">${esc(d.mount)}</span>
+    return `<div class="row disk"><span style="width:64px;flex:none">${esc(d.name)}</span><span class="m mnt" style="width:96px;flex:none">${esc(d.mount)}</span>
       <div class="bar" style="flex:1;align-self:center"><i class="${d.percent > 85 ? "hot" : ""}" style="width:${d.percent || 0}%"></i></div>
       <span style="width:44px;text-align:right">${pct(d.percent)}</span><span class="m" style="width:52px;text-align:right">${d.temp == null ? "—" : `${d.temp} °C`}</span>
       <span style="width:86px;text-align:right">${smart}</span></div>`;
@@ -318,6 +328,64 @@ function foot() {
   put("foot", `<span class="${age(S.generated_at) > 180 ? "stale" : ""}">Updated ${ago(S.generated_at)}${errs.length ? ` · <span title="${esc(errs.map(e => `${e.source}: ${e.error}`).join("\n"))}">${errs.length} data source error${errs.length > 1 ? "s" : ""}</span>` : ""}</span>
     <span>DogPenthouse · read-only · tailnet only</span>`);
 }
+
+// ------------------------------------------------------------------ phone: one summary line per block
+const RANKS = ["ok", "maintenance", "degraded", "down"];
+const worst = list => list.reduce((a, b) => RANKS.indexOf(b) > RANKS.indexOf(a) ? b : a, "ok");
+const KEY_BLOCK = [["temp:", "server"], ["fill:", "server"], ["smart:", "server"], ["dkms", "server"], ["backup:", "backups"],
+  ["apt-", "updates"], ["kev:", "security"], ["hermes:", "hermes"], ["ts:", "tailscale"]];
+const levelOf = id => worst(S.overall.problems.filter(p => (KEY_BLOCK.find(([k]) => (p.key || "").startsWith(k)) || [])[1] === id).map(p => p.level));
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const SUMMARY = {
+  media: () => {
+    const r = S.media.requests || [], stuck = r.filter(x => x.state === "Stuck").length, p = (S.media.playing || []).length;
+    return [stuck ? "degraded" : "ok", `${stuck ? `${stuck} stuck · ` : ""}${plural(r.length, "request")}${p ? ` · ${p} playing` : ""}`];
+  },
+  server: () => [levelOf("server"), `CPU ${pct(S.keys.cpu)} · ${S.keys.max_temp == null ? "—" : Math.round(S.keys.max_temp) + " °C"} · RAM ${pct(S.server.memory.percent)}`],
+  backups: () => {
+    const f = (n, x) => {
+      const s = age(x.last_success);
+      return s != null && s < 48 * 3600 ? `${n} ✓` : `${n} ${s == null ? "never" : Math.floor(s / 86400) + " d"} ✗`;
+    };
+    return [levelOf("backups"), `${f("local", S.backups.local)} · ${f("offsite", S.backups.offsite)}`];
+  },
+  updates: () => S.updates ? [levelOf("updates"), `${S.updates.items.length} available · ${S.overall.problems.some(p => p.title === "Security") ? "⚠ security" : "no security fix"}`]
+    : ["unknown", "no data yet"],
+  hermes: () => {
+    const h = S.hermes, b = h.brief || {}, failed = h.tasks.filter(t => t.failed).length;
+    return [h.gateway.active ? levelOf("hermes") : "down", `${!h.gateway.active ? "gateway stopped" : b.sent ? `brief ${hm(b.at)} ✓` : b.missed ? "brief missed ✗" : "brief due"}`
+      + ` · ${failed ? plural(failed, "task") + " failed" : tokens(h.tokens.today.tokens) + " tokens today"}`];
+  },
+  game: () => {
+    const g = S.game || [], on = g.filter(x => x.state === "Running"), players = on.reduce((a, x) => a + ((x.players || {}).online || 0), 0);
+    const bad = g.some(x => x.state === "Crashed") || (S.game_health || []).some(x => x.status === "down");
+    return [bad ? "down" : "ok", `${on.length}/${g.length} running · ${players} online`];
+  },
+  security: () => {
+    const kev = S.overall.problems.filter(p => (p.key || "").startsWith("kev:")).length, v = S.security.vpn;
+    return [v && v.ip ? levelOf("security") : "degraded", `${kev ? `⚠ ${kev} KEV hit${kev > 1 ? "s" : ""}` : "no KEV hit"} · ${v && v.ip ? `VPN ${v.country}` : "VPN down"}`];
+  },
+  tailscale: () => [levelOf("tailscale"), `${S.tailscale.devices.filter(d => d.online).length}/${S.tailscale.devices.length} online`],
+  containers: () => {
+    const pr = S.services.flatMap(s => s.probes);
+    return [worst(S.services.map(s => s.status)), `${pr.filter(p => p.status === "up").length}/${pr.length} probes up`];
+  },
+};
+// 3a: a block opens by itself when its LED is amber or red. A block opened or closed by hand stays
+// that way on this device until its LED changes.
+const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem(k)) : localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
+function isOpen(id, st) {
+  const m = store("fold:" + id);
+  return m && m.status === st ? m.open : st === "degraded" || st === "down";
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".fold");
+  if (!b) return;
+  const sec = b.parentElement, open = !sec.classList.contains("open");
+  sec.classList.toggle("open", open);
+  b.setAttribute("aria-expanded", open);
+  store("fold:" + sec.id, {open, status: b.dataset.status});
+});
 
 // ------------------------------------------------------------------ refresh
 function render() {

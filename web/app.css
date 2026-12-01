@@ -102,16 +102,56 @@ details .ctr{padding:3px 0 3px 26px;font-size:12px;color:var(--ink-3)}
 .tip{position:fixed;pointer-events:none;padding:6px 8px;font-size:12px;line-height:1.4;opacity:0;transition:opacity .12s;
   z-index:9;background:var(--unit-2);border:1px solid var(--edge-2);color:var(--ink);border-radius:3px;white-space:nowrap}
 
-/* phone and small windows: one column, scrolling allowed */
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.req .badge{width:104px;flex:none}
+
+/* the summary line of a folded block: phone only */
+.fold{display:none;width:100%;min-height:46px;align-items:center;gap:10px;padding:0 14px;
+  background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.fold::before{content:"▸";color:var(--ink-3);width:10px;flex:none}
+.open > .fold::before{content:"▾"}
+.fold .t{width:94px;flex:none;text-align:center}
+.fold .sum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-2)}
+.fold:focus-visible{outline:1px solid var(--ink-2);outline-offset:-3px}
+
+/* phone and small windows: status on top, then the blocks stacked like rack units, each folded to one line */
 @media (max-width:1100px){
-  .page{height:auto}
-  .cols{grid-template-columns:minmax(0,1fr)}
-  .ov{grid-template-columns:minmax(0,1fr);gap:14px}
+  .page{height:auto;padding:8px;gap:8px}
+  .ov{grid-template-columns:minmax(0,1fr);gap:12px;padding:14px}
   .status{height:auto}
-  .strip{justify-content:flex-start}
-  .counter{align-items:flex-start;border-left:0;padding-left:0}
+  .status h1{font-size:20px;gap:10px}
+  .status h1 .led{width:12px;height:12px}
+  .status .m2{white-space:normal}
+  .problems .row{flex-wrap:wrap}
+  .problems .row .grow1{flex-basis:100%;padding-left:16px;white-space:normal;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .strip{justify-content:flex-start;gap:6px 14px}
+  .ch{flex-direction:row;width:auto;padding:0;border-left:0;gap:6px}
+  .meters{display:none}
+  .counter{flex-direction:row;align-items:center;gap:10px;border-left:0;padding-left:0}
+  .counter b{font-size:30px}
   .counter span{text-align:left}
+
+  .cols{grid-template-columns:minmax(0,1fr);gap:0;background:var(--unit);border:1px solid var(--edge);border-radius:4px}
+  .col{gap:0}
+  .cols .block{border:0;border-top:1px solid var(--edge);border-radius:0;background:none;padding:0}
+  .cols .col:first-child .block{border-top:0}
+  .fold{display:flex}
+  .block > .body{display:none;padding:2px 14px 16px}
+  .block.open > .body{display:block}
+  .body > .bh:first-child{justify-content:flex-end}
+  .body > .bh:first-child .t{display:none}
+
+  /* long rows wrap their end to a second line instead of cutting the name */
+  .row{flex-wrap:wrap;row-gap:2px}
+  .row > .grow1{flex-basis:auto;max-width:calc(100% - 16px)}   /* keeps a LED on the line of its name */
+  .req .badge{width:auto}
+  .req .grow1{order:3;flex-basis:100%;white-space:normal}
+  .disk{flex-wrap:nowrap}
+  .disk .mnt{display:none}
+  .split{grid-template-columns:minmax(0,1fr)}
   .charts,.rt,.svcs{grid-template-columns:minmax(0,1fr)}
   .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  details summary{padding:5px 0}
+  .foot{flex-direction:column;gap:2px}
 }
-.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
