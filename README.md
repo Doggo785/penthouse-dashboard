@@ -5,6 +5,7 @@ A read-only status page for a single-server homelab, built to answer **"is every
 - **Zero AI tokens, zero dependencies.** A Python collector (standard library only) reads Uptime Kuma's database, the Docker socket, `/proc`, `/sys`, smartd's logs, journald and a few local APIs, then writes `web/data/status.json` every 30 s and a 30-day SQLite history every minute.
 - **No application server.** The page is plain HTML/CSS/JS reading those files. It cannot act on the server.
 - **Tailnet only.** The page is served by `tailscale serve`; nothing is exposed to the internet.
+- **Phone view.** Below 1100 px wide, each block folds to one line (LED + key figure) so the whole state fits on one phone screen; a block with an amber or red LED opens by itself, and a block opened or closed by hand stays so on that device until its LED changes. Charts answer to a finger, and the page can be added to the home screen.
 
 ## Status model
 
