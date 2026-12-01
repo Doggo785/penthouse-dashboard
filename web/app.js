@@ -427,3 +427,4 @@ let n = 0;
 tick(true);
 setInterval(() => tick(++n % 2 === 0), 30000);
 setInterval(() => S && foot(), 10000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(true); });   // phone back from background
