@@ -165,11 +165,22 @@ function wireCharts() {
         return Math.abs(near[0] - t) < (d.t1 - d.t0) / 40 ? `<span style="color:var(${s.c})">■</span> ${esc(s.n)} ${+near[1].toFixed(1)} ${esc(d.unit)}` : "";
       }).filter(Boolean);
       tip.innerHTML = `<span class="m">${new Date(t * 1000).toLocaleString("en-GB", {weekday: "short", hour: "2-digit", minute: "2-digit"})}</span><br>${rows.join("<br>") || "no data"}`;
-      tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 180)}px`; tip.style.top = `${e.clientY - 10}px`; tip.style.opacity = 1;
+      // a finger hides what is under it: on touch the tip goes above the finger
+      const touch = e.pointerType === "touch";
+      tip.style.left = `${Math.max(4, Math.min(e.clientX + (touch ? -tip.offsetWidth / 2 : 12), innerWidth - tip.offsetWidth - 4))}px`;
+      tip.style.top = `${Math.max(4, touch ? e.clientY - tip.offsetHeight - 28 : e.clientY - 10)}px`;
+      tip.style.opacity = 1;
     };
-    svg.onpointerleave = () => { xh.setAttribute("visibility", "hidden"); tip.style.opacity = 0; };
+    svg.onpointerdown = svg.onpointermove;
+    svg.onpointerleave = e => { if (e.pointerType !== "touch") hideTip(); };
   });
 }
+function hideTip() {
+  $("tip").style.opacity = 0;
+  document.querySelectorAll("svg .xh").forEach(x => x.setAttribute("visibility", "hidden"));
+}
+addEventListener("scroll", hideTip, {passive: true});
+document.addEventListener("pointerdown", e => { if (!e.target.closest("svg[data-chart]")) hideTip(); });
 
 // ------------------------------------------------------------------ server
 function server() {
