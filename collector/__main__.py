@@ -199,6 +199,10 @@ class Collector:
             if cs["running"] and cs.get("stale"):
                 out.append(("crowdsec:bouncer", "degraded", "CrowdSec",
                             "CrowdSec bouncer not syncing for 3+ min: %s (new bans not applied there)" % ", ".join(cs["stale"]), None))
+            since = parse_time(cs.get("since"))
+            if cs["running"] and since and t_now - since > dt.timedelta(minutes=15) and not cs.get("caddy_logs"):
+                out.append(("crowdsec:logs", "degraded", "CrowdSec",
+                            "CrowdSec is not reading Caddy logs: web detection blind (WAF only)", None))
             pull = parse_time(cs.get("capi_pull"))
             if cs["running"] and pull and t_now - pull > dt.timedelta(hours=6):
                 out.append(("crowdsec:capi", "degraded", "CrowdSec", "community blocklist not refreshed for %s" % _ago(pull, t_now), None,

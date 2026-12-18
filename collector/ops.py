@@ -6,6 +6,7 @@ import re
 import socket
 import sqlite3
 import ssl
+import time
 from pathlib import Path
 
 from .util import http_json, http_text, iso, local_now, now, parse_time, read_json, run
@@ -228,7 +229,8 @@ def crowdsec(metrics_url="http://127.0.0.1:6060/metrics"):
     except OSError:
         sim = None
     out = {"running": active("crowdsec"), "firewall": active("crowdsec-firewall-bouncer"), "simulation": sim,
-           "community": 0, "local": 0, "alerts": 0, "top": [], "capi_pull": None, "bouncers": {}}
+           "community": 0, "local": 0, "alerts": 0, "top": [], "capi_pull": None, "bouncers": {},
+           "caddy_logs": 0, "since": None}
     if not out["running"]:
         return out
     reasons = {}
@@ -249,10 +251,18 @@ def crowdsec(metrics_url="http://127.0.0.1:6060/metrics"):
             reasons[r] = reasons.get(r, 0) + int(value)
         elif name == "cs_capi_last_pull_timestamp" and value > 0:
             out["capi_pull"] = iso(dt.datetime.fromtimestamp(value, dt.timezone.utc))
+        elif name == "cs_filesource_hits_total" and "caddy-data" in labels.get("source", ""):
+            out["caddy_logs"] += 1
         elif name == "cs_lapi_bouncer_requests_total":
             b = labels.get("bouncer", "?")
             out["bouncers"][b] = out["bouncers"].get(b, 0) + int(value)
     out["top"] = [r for r, _ in sorted(reasons.items(), key=lambda x: -x[1])[:3]]
+    # Service start time: Caddy log files only show up in the metrics after their first line is read.
+    ts = run(["systemctl", "show", "-p", "ActiveEnterTimestampMonotonic", "--value", "crowdsec"], check=False).strip()
+    try:
+        out["since"] = iso(now() - dt.timedelta(seconds=time.monotonic() - int(ts) / 1e6))
+    except ValueError:
+        out["since"] = None
     # Bouncers poll every 10-15 s. Expected: the firewall one, and Caddy's once the tunnel entry (:8880) exists.
     counts = {}
     for b, c in out["bouncers"].items():
