@@ -135,6 +135,22 @@ def disks(mounts):
     return out
 
 
+def media_pool(pool):
+    """mergerfs pool: space films can still use, i.e. each member disk's free space minus its reserve."""
+    st = os.statvfs(pool["mount"])
+    used = (st.f_blocks - st.f_bfree) * st.f_frsize
+    branches = []
+    for b in pool["branches"]:
+        if not os.path.isdir(b["path"]):
+            branches.append({"name": b["name"], "usable": None})
+            continue
+        s = os.statvfs(b["path"])
+        branches.append({"name": b["name"], "usable": max(0, s.f_bavail * s.f_frsize - b["reserve_gb"] * 10**9)})
+    usable = sum(x["usable"] or 0 for x in branches)
+    return {"mount": pool["mount"], "used": used, "usable": usable,
+            "percent": round(100 * used / (used + usable), 1) if used + usable else None, "branches": branches}
+
+
 def nvidia_driver_ready():
     """False when the NVIDIA DKMS module is not built for the newest installed kernel."""
     kernels = sorted((p.split("vmlinuz-", 1)[1] for p in glob.glob("/boot/vmlinuz-*")),

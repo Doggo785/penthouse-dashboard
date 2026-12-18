@@ -32,6 +32,13 @@ function ago(iso) {
   if (s < 90) return "just now";
   return s < 86400 * 2 ? `${dur(s)} ago` : `${Math.floor(s / 86400)} days ago`;
 }
+const stamp = iso => {
+  if (!iso) return "never";
+  const t = T(iso), s = Math.max(0, Math.round(age(iso)));
+  const clock = t.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+  const day = t.toDateString() === new Date().toDateString() ? "" : t.toLocaleDateString("en-GB", {day: "2-digit", month: "short"}) + " ";
+  return `${day}${clock} · ${s < 120 ? s + " s" : dur(s)} ago`;
+};
 const sameDay = iso => T(iso).toDateString() === new Date().toDateString();
 const when = iso => !iso ? "—" : sameDay(iso) ? hm(iso) : `${wday(iso)} ${hm(iso)}`;
 // On a phone each block folds to one summary line (LED + key figure); see SUMMARY and the CSS.
@@ -62,7 +69,7 @@ function vu(fill, hotAt) {
 
 function overview() {
   const o = S.overall, crit = S.services.filter(s => s.tier === "critical");
-  const stale = age(S.generated_at) > 180;
+  const stale = age(S.generated_at) > 60;
   let first;
   if (o.status === "ok" && !stale) {
     const li = o.last;
@@ -86,9 +93,9 @@ function overview() {
   const meters = [
     ["CPU", pct(k.cpu), k.cpu ?? 0, 85],
     ["Max temp", k.max_temp == null ? "—" : `${Math.round(k.max_temp)} °C`, (k.max_temp ?? 0), 85],
-    ["Free disk", bytes(k.free_disk), disk ? disk.percent : 0, 85],
+    ["Media free", bytes(k.media_free), k.media_percent ?? 0, 85],
     ["Watching", `${k.watching} now`, Math.min(100, k.watching * 20), 101],
-  ].map(([label, v, fill, hot]) => `<div class="meter" title="${label === "Free disk" ? esc(k.free_disk_mount) : ""}"><span class="m">${label}</span>${vu(fill, hot)}<span class="val">${v}</span></div>`).join("");
+  ].map(([label, v, fill, hot]) => `<div class="meter" title="${label === "Media free" ? "Space left for films and series (3-disk pool, reserves excluded)" : ""}"><span class="m">${label}</span>${vu(fill, hot)}<span class="val">${v}</span></div>`).join("");
   const counter = `<div class="counter" title="Incident = unplanned Down of a Critical Service for 5 min or more"><b>${o.days}</b><span>days without incident<br>record ${o.record}</span></div>`;
   put("overview", first + strip + `<div class="meters">${meters}</div>` + counter);
   document.title = `DogPenthouse · ${o.status === "ok" ? "OK" : o.word}`;
@@ -103,6 +110,17 @@ function reqDetail(r) {
   if (r.state === "Downloading") return `${r.percent ?? "?"} %${r.left ? ` · ${dur(r.left)} left` : ""}`;
   if (r.state === "Searching") return r.date ? `released ${dmy(r.date)}` : esc(r.detail || "");
   return r.date ? `out ${dmy(r.date)}${(r.detail || "").includes("estimated") ? " (est.)" : ""}` : esc(r.detail || "no date");
+}
+function poolRow() {
+  const p = S.server.media_pool;
+  if (!p) return "";
+  const parts = p.branches.map(b => `${esc(b.name)} ${b.usable == null ? "missing" : bytes(b.usable)}`).join(" · ");
+  return `<div class="row" title="Films and series live on a pool of 3 disks; each disk keeps a reserve the pool never fills">
+      <span class="m2" style="width:64px;flex:none">Storage</span>
+      <div class="bar" style="flex:1;align-self:center"><i class="${p.percent > 85 ? "hot" : ""}" style="width:${p.percent || 0}%"></i></div>
+      <span style="width:44px;text-align:right">${pct(p.percent)}</span></div>
+    <div class="row m small"><span class="grow1">${bytes(p.usable)} free · ${parts}</span></div>
+    <div class="hr"></div>`;
 }
 function media() {
   const m = S.media, reqs = m.requests || [], stuck = reqs.filter(r => r.state === "Stuck").length;
@@ -127,6 +145,7 @@ function media() {
       <div><div class="m2" style="margin-bottom:6px">Recently added</div><div class="list">${(m.recent || []).map(r => `<div class="row"><span class="grow1" title="${dmy(r.at)}">${esc(r.title)}</span></div>`).join("")}</div></div>
     </div>
     <div class="hr"></div>
+    ${poolRow()}
     <div class="row">${link(S.links.qbittorrent, "qBittorrent", "m2")}<span class="grow1">↓ ${rate(q.down)} · ↑ ${rate(q.up)} · ${q.active ?? 0} active</span>
       <span class="m right">${led(v && v.ip ? "ok" : "down")} ${v && v.ip ? `VPN ${esc(v.country)}` : "VPN down"}</span></div>`);
 }
@@ -336,7 +355,7 @@ function containers() {
 
 function foot() {
   const errs = S.errors || [];
-  put("foot", `<span class="${age(S.generated_at) > 180 ? "stale" : ""}">Updated ${ago(S.generated_at)}${errs.length ? ` · <span title="${esc(errs.map(e => `${e.source}: ${e.error}`).join("\n"))}">${errs.length} data source error${errs.length > 1 ? "s" : ""}</span>` : ""}</span>
+  put("foot", `<span class="${age(S.generated_at) > 60 ? "stale" : ""}">Updated ${stamp(S.generated_at)}${errs.length ? ` · <span title="${esc(errs.map(e => `${e.source}: ${e.error}`).join("\n"))}">${errs.length} data source error${errs.length > 1 ? "s" : ""}</span>` : ""}</span>
     <span>DogPenthouse · read-only · tailnet only</span>`);
 }
 
@@ -425,6 +444,6 @@ async function tick(withHistory) {
 }
 let n = 0;
 tick(true);
-setInterval(() => tick(++n % 2 === 0), 30000);
-setInterval(() => S && foot(), 10000);
+setInterval(() => tick(++n % 6 === 0), 10000);
+setInterval(() => S && foot(), 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(true); });   // phone back from background

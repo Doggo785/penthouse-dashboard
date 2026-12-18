@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 CONFIG = Path(os.environ.get("PENTHOUSE_DASHBOARD_CONFIG",
                              Path.home() / ".config/penthouse-dashboard/config.json"))
 STATE_DIR = Path(os.environ.get("PENTHOUSE_DASHBOARD_STATE", Path.home() / ".local/state/penthouse-dashboard"))
-FAST, HISTORY_EVERY = 30, 60
+FAST, HISTORY_EVERY = 10, 60
 
 
 def load_config():
@@ -56,26 +56,27 @@ class Collector:
         cfg, E, errors, t_now = self.cfg, self.every, [], now()
         get = lambda name, sec, fn: E.get(name, sec, fn, errors)      # noqa: E731
 
-        probes = get("kuma", 25, lambda: kuma.probes(cfg["kuma_db"])) or []
+        probes = get("kuma", 0, lambda: kuma.probes(cfg["kuma_db"])) or []
         pby = {p["name"]: p for p in probes}
-        ctrs = get("containers", 25, containers.containers) or []
+        ctrs = get("containers", 0, containers.containers) or []
 
         up = host.uptime()
         server = {
             "cpu": get("cpu", 0, host.cpu), "memory": get("memory", 0, host.memory),
-            "cpu_temp": get("cpu_temp", 0, host.cpu_temp), "gpu": get("gpu", 25, host.gpu),
+            "cpu_temp": get("cpu_temp", 0, host.cpu_temp), "gpu": get("gpu", 0, host.gpu),
             "network": get("network", 0, host.network), "uptime": up,
             "boot": iso(t_now - dt.timedelta(seconds=up)),
             "disks": get("disks", 300, lambda: host.disks(cfg["disks"])) or [],
+            "media_pool": get("media_pool", 60, lambda: host.media_pool(cfg["media_pool"])) if cfg.get("media_pool") else None,
             "nvidia_driver": get("nvidia_driver", 3600, host.nvidia_driver_ready),
         }
         m = {
             "requests": get("requests", 90, lambda: media.requests(
                 self.keys, cfg["links"]["requests"], self.state.setdefault("stalls", {}))),
-            "playing": get("playing", 25, lambda: media.now_playing(self.keys)),
+            "playing": get("playing", 0, lambda: media.now_playing(self.keys)),
             "recent": get("recent", 600, lambda: media.recently_added(self.keys)),
             "upcoming": get("upcoming", 1800, lambda: media.upcoming(self.keys)),
-            "qbittorrent": get("qbittorrent", 25, media.qbittorrent),
+            "qbittorrent": get("qbittorrent", 0, media.qbittorrent),
         }
         sec = {
             "vpn": get("vpn", 300, ops.vpn), "firewall": get("firewall", 600, ops.firewall),
@@ -123,6 +124,8 @@ class Collector:
             "generated_at": iso(t_now), "version": 1, "overall": ov,
             "keys": {"cpu": (server["cpu"] or {}).get("percent"), "max_temp": max(temps) if temps else None,
                      "free_disk": free_disk and free_disk["free"], "free_disk_mount": free_disk and free_disk["mount"],
+                     "media_free": (server.get("media_pool") or {}).get("usable"),
+                     "media_percent": (server.get("media_pool") or {}).get("percent"),
                      "watching": len(m["playing"] or [])},
             "services": svcs,
             "other_containers": [c for c in ctrs if c["name"] not in known],
@@ -206,6 +209,9 @@ class Collector:
             if exp and exp - t_now < dt.timedelta(days=14):
                 out.append(("ts:" + d["name"], "degraded", "Tailscale", "%s key expires %s" % (
                     d["name"], exp.astimezone().strftime("%d %b")), cfg["links"].get("tailscale")))
+        mp = server.get("media_pool")
+        if mp and mp.get("usable") is not None and mp["usable"] < 100 * 10**9:
+            out.append(("fill:media", "degraded", "Media space", "%.0f GB left for films and series" % (mp["usable"] / 1e9), None))
         return out
 
     # ---------------------------------------------------------------- history

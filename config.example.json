@@ -12,6 +12,10 @@
   "smart_probe": "Disques SMART",
   "backup_dir": "/srv/archive/backups",
   "free_disk_mount": "/srv/data",
+  "media_pool": {"mount": "/srv/data/media", "branches": [
+    {"name": "Data", "path": "/srv/data/media-disk", "reserve_gb": 100},
+    {"name": "Games", "path": "/srv/games/media-disk", "reserve_gb": 150},
+    {"name": "System", "path": "/srv/media-disk", "reserve_gb": 250}]},
   "disks": [
     {"name": "System", "mount": "/"},
     {"name": "Data", "mount": "/srv/data"},
