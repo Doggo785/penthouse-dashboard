@@ -194,6 +194,80 @@ def firewall():
     return {"ufw": active("ufw"), "crowdsec": active("crowdsec"), "fail2ban": active("fail2ban")}
 
 
+_METRIC = re.compile(r'^(\w+)(?:\{([^}]*)\})?\s+(\S+)$')
+_LABEL = re.compile(r'(\w+)="([^"]*)"')
+
+
+_BOUNCER_SEEN = {}   # kind -> (poll counter, time it last changed): a bouncer whose counter stops moving is stuck
+
+
+def _listening(port, host="127.0.0.1"):
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _bouncer_kind(name):
+    return "Caddy" if name.startswith("caddy") else "firewall" if name.startswith("cs-firewall-bouncer") else name
+
+
+def crowdsec(metrics_url="http://127.0.0.1:6060/metrics"):
+    """CrowdSec engine (S8): services, test week, bans and alerts, read from its Prometheus endpoint.
+    None when CrowdSec is not installed. Simulated (test week) decisions are counted like real ones:
+    while simulation is on, every local ban is a would-be ban."""
+    if not Path("/etc/crowdsec/simulation.yaml").exists():
+        return None
+
+    def active(unit):
+        return run(["systemctl", "is-active", unit], check=False).strip() == "active"
+
+    try:
+        sim = bool(re.search(r"^simulation:\s*true", Path("/etc/crowdsec/simulation.yaml").read_text(), re.M))
+    except OSError:
+        sim = None
+    out = {"running": active("crowdsec"), "firewall": active("crowdsec-firewall-bouncer"), "simulation": sim,
+           "community": 0, "local": 0, "alerts": 0, "top": [], "capi_pull": None, "bouncers": {}}
+    if not out["running"]:
+        return out
+    reasons = {}
+    for line in http_text(metrics_url, timeout=5).splitlines():
+        m = _METRIC.match(line)
+        if not m:
+            continue
+        name, labels, value = m.group(1), dict(_LABEL.findall(m.group(2) or "")), float(m.group(3))
+        if name == "cs_active_decisions":
+            origin = labels.get("origin", "")
+            if origin == "CAPI" or origin.startswith("lists"):
+                out["community"] += int(value)
+            else:
+                out["local"] += int(value)
+        elif name == "cs_alerts":
+            out["alerts"] += int(value)
+            r = labels.get("reason", "?").split("/")[-1]
+            reasons[r] = reasons.get(r, 0) + int(value)
+        elif name == "cs_capi_last_pull_timestamp" and value > 0:
+            out["capi_pull"] = iso(dt.datetime.fromtimestamp(value, dt.timezone.utc))
+        elif name == "cs_lapi_bouncer_requests_total":
+            b = labels.get("bouncer", "?")
+            out["bouncers"][b] = out["bouncers"].get(b, 0) + int(value)
+    out["top"] = [r for r, _ in sorted(reasons.items(), key=lambda x: -x[1])[:3]]
+    # Bouncers poll every 10-15 s. Expected: the firewall one, and Caddy's once the tunnel entry (:8880) exists.
+    counts = {}
+    for b, c in out["bouncers"].items():
+        counts[_bouncer_kind(b)] = counts.get(_bouncer_kind(b), 0) + c
+    expected = set(counts) | ({"firewall"} if out["firewall"] else set()) | ({"Caddy"} if _listening(8880) else set())
+    t, out["stale"] = now(), []
+    for k in sorted(expected):
+        c, prev = counts.get(k, -1), _BOUNCER_SEEN.get(k)
+        if prev is None or prev[0] != c:
+            _BOUNCER_SEEN[k] = (c, t)
+        elif (t - prev[1]).total_seconds() > 180:
+            out["stale"].append(k)
+    return out
+
+
 def cert_days(domain, timeout=8):
     ctx = ssl.create_default_context()
     with socket.create_connection((domain, 443), timeout) as raw, ctx.wrap_socket(raw, server_hostname=domain) as s:

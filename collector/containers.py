@@ -18,6 +18,17 @@ def _cgroup(cid):
     return (round(rate / 1e4, 1) if rate is not None else None), mem     # µs/s -> % of one core
 
 
+# Containers started by a tool with `docker run` and no --name get a random Docker name (e.g. great_chaum),
+# a new one at each start: show what they are instead. Key = image without tag.
+IMAGE_LABELS = {"ghcr.io/belluxx/sharp-search-mcp": "sharp-search (Hermes)"}
+
+
+def _repo(image):
+    image = image.split("@", 1)[0]
+    head, _, tail = image.rpartition(":")
+    return head if head and "/" not in tail else image
+
+
 def containers():
     out = []
     for c in docker("/containers/json?all=1"):
@@ -27,7 +38,8 @@ def containers():
         ports = sorted({int(b["HostPort"]) for bs in (d["HostConfig"].get("PortBindings") or {}).values()
                         for b in bs or [] if b.get("HostPort")})
         out.append({
-            "name": c["Names"][0].lstrip("/"), "state": st["Status"], "status": c["Status"],
+            "name": c["Names"][0].lstrip("/"), "label": IMAGE_LABELS.get(_repo(c.get("Image") or "")),
+            "state": st["Status"], "status": c["Status"],
             "health": (st.get("Health") or {}).get("Status"), "exit_code": st.get("ExitCode"),
             "created": iso(parse_time(d["Created"])), "started_at": iso(parse_time(st.get("StartedAt"))),
             "restarts": d.get("RestartCount", 0), "cpu": cpu, "mem": mem, "ports": ports,

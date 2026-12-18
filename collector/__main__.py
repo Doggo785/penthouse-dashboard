@@ -84,6 +84,7 @@ class Collector:
             "certificates": get("certs", 6 * 3600, lambda: ops.certificates(cfg["domains"])),
             "tunnel": get("tunnel", 60, lambda: ops.tunnel(cfg["cloudflared_metrics"])),
             "kev": get("kev", 6 * 3600, lambda: ops.kev_hits(cfg["hermes_veille_config"])),
+            "crowdsec": get("crowdsec", 30, ops.crowdsec),
         }
         herm = get("hermes", 55, lambda: ops.hermes(cfg["hermes_home"], cfg["hermes_brief_job"],
                                                     cfg["hermes_brief_deadline"]))
@@ -189,6 +190,19 @@ class Collector:
         for h in sec.get("kev") or []:
             out.append(("kev:" + h["cve"], "degraded", "Security", "%s exploited (%s) · %s" % (
                 h["cve"], ", ".join(h["match"]), h["name"]), h["link"], h["added"] + "T00:00:00Z"))
+        cs = sec.get("crowdsec")
+        if cs:
+            if not cs["running"]:
+                out.append(("crowdsec", "degraded", "CrowdSec", "CrowdSec engine stopped: no detection, no community list", None))
+            elif not cs["firewall"]:
+                out.append(("crowdsec:fw", "degraded", "CrowdSec", "CrowdSec firewall bouncer stopped: nothing is blocked at the firewall", None))
+            if cs["running"] and cs.get("stale"):
+                out.append(("crowdsec:bouncer", "degraded", "CrowdSec",
+                            "CrowdSec bouncer not syncing for 3+ min: %s (new bans not applied there)" % ", ".join(cs["stale"]), None))
+            pull = parse_time(cs.get("capi_pull"))
+            if cs["running"] and pull and t_now - pull > dt.timedelta(hours=6):
+                out.append(("crowdsec:capi", "degraded", "CrowdSec", "community blocklist not refreshed for %s" % _ago(pull, t_now), None,
+                            iso(pull + dt.timedelta(hours=6))))
         overdue = [i for i in (upd or {}).get("items", []) if i.get("security") and i.get("first_seen")
                    and t_now - parse_time(i["first_seen"]) > dt.timedelta(hours=24)]
         if overdue:

@@ -202,6 +202,10 @@ addEventListener("scroll", hideTip, {passive: true});
 document.addEventListener("pointerdown", e => { if (!e.target.closest("svg[data-chart]")) hideTip(); });
 
 // ------------------------------------------------------------------ server
+// Containers with a random Docker name (started by a tool without --name) carry a label from their image.
+const cname = c => { const n = c.label || c.name; return n.length > 28 ? n.slice(0, 27) + "…" : n; };
+const ctrLabel = n => ((S.services || []).flatMap(s => s.containers).concat(S.other_containers || []).find(c => c.name === n) || {}).label || n;
+
 function server() {
   const v = S.server, cpu = v.cpu || {}, mem = v.memory || {}, g = v.gpu || {}, net = v.network || {};
   const running = S.services.flatMap(s => s.containers).concat(S.other_containers || []);
@@ -282,7 +286,7 @@ function updates() {
   const items = u.items || [];
   const badge = sec.length ? `<span class="badge" style="--c:var(--degraded)">⚠ Security</span>` : "no security fix";
   put("updates", `${bh("Updates", `${items.length} available · ${badge}`)}<div class="list">
-    ${items.slice(0, 5).map(i => `<div class="row"><span class="m">${i.security ? "!" : "·"}</span><span class="grow1">${esc(i.what)} <span class="m">${esc(i.cur)} → ${esc(i.new)}</span></span></div>`).join("") || `<div class="empty">Everything is up to date.</div>`}
+    ${items.slice(0, 5).map(i => `<div class="row"><span class="m">${i.security ? "!" : "·"}</span><span class="grow1">${esc(ctrLabel(i.what))} <span class="m">${esc(i.cur)} → ${esc(i.new)}</span></span></div>`).join("") || `<div class="empty">Everything is up to date.</div>`}
     ${items.length > 5 ? `<div class="m">+${items.length - 5} more</div>` : ""}</div>
     <div class="m small sub">checked ${when(u.checked_at)}${(u.errors || []).length ? ` · ${u.errors.length} check(s) failed` : ""}</div>`);
 }
@@ -310,6 +314,19 @@ function game() {
   put("game", `${bh("Game", health)}<div class="list">${srv || `<div class="empty">No game server.</div>`}</div>`);
 }
 
+// CrowdSec (S8): engine + firewall bouncer, test week, bans, alerts kept 7 days, community blocklist.
+function crowdsecRow(cs) {
+  if (!cs) return `<div class="row">${led("ok", "off")}<span class="m">CrowdSec not installed</span></div>`;
+  const n = x => (x || 0).toLocaleString("en-US");
+  if (!cs.running) return `<div class="row">${led("down")}<span class="grow1">CrowdSec stopped · nothing detected, community list not applied</span></div>`;
+  const bans = cs.simulation ? `${n(cs.local)} would-be ban${cs.local === 1 ? "" : "s"} (test week, nothing blocked)` : `${n(cs.local)} IP${cs.local === 1 ? "" : "s"} banned`;
+  const tip = [`Firewall bouncer: ${cs.firewall ? "running" : "STOPPED"}`,
+    cs.capi_pull ? `Community list refreshed ${stamp(cs.capi_pull)}` : "Community list: no pull since the engine restarted (kept from the database)",
+    cs.top.length ? `Top alerts (7 d): ${cs.top.join(", ")}` : "No local alert in the last 7 days",
+    `Bouncers: ${Object.keys(cs.bouncers).join(", ") || "none polling"}${(cs.stale || []).length ? ` · NOT SYNCING: ${cs.stale.join(", ")}` : ""}`].join("\n");
+  return `<div class="row" title="${esc(tip)}">${led(cs.firewall && !(cs.stale || []).length ? "ok" : "degraded")}<span class="grow1">CrowdSec · ${bans} · ${plural(cs.alerts, "alert")} (7 d) · ${n(cs.community)} community IPs blocked</span></div>`;
+}
+
 function security() {
   const s = S.security, sec = S.overall.problems.filter(p => p.title === "Security");
   const fw = s.firewall || {};
@@ -321,7 +338,7 @@ function security() {
       ${fw.ufw ? `<div class="row">${led("ok")}<span>Host firewall on</span></div>` : `<div class="row"><span class="badge" style="--c:var(--degraded)">ⓘ</span><span class="grow1">Host firewall off</span></div>`}
       <div class="row">${led(s.ssh_failures_24h ? "degraded" : "ok")}<span>${s.ssh_failures_24h ?? "?"} SSH failures (24 h)</span></div>
       <div class="row">${led(s.tunnel && s.tunnel.connections ? "ok" : "down")}<span>Cloudflare tunnel · ${s.tunnel ? s.tunnel.connections : "?"} connections</span></div>
-      <div class="row">${led(fw.crowdsec ? "ok" : "ok", fw.crowdsec ? "" : "off")}<span class="${fw.crowdsec ? "" : "m"}">CrowdSec ${fw.crowdsec ? "running" : "not installed"}</span></div>
+      ${crowdsecRow(s.crowdsec)}
     </div>
     <div class="m2 sub" style="margin-bottom:4px">Public domains · certificate expires in</div>
     <div style="display:flex;flex-wrap:wrap;gap:2px 14px">${certs}</div>`);
@@ -344,7 +361,7 @@ function containers() {
   const group = (name, status, ctrs, prbs) => {
     const restarts = ctrs.reduce((a, c) => a + (c.restarts || 0), 0);
     return `<details><summary>${led(status)}<span class="grow1">${esc(name)}</span><span class="m">${restarts ? `<span class="badge" style="--c:var(--degraded)" title="restarts">↻${restarts}</span> ` : ""}${ctrs.length}</span></summary>
-      ${ctrs.map(c => `<div class="ctr">${esc(c.name.length > 28 ? c.name.slice(0, 27) + "…" : c.name)} · ${esc(c.state)}${c.started_at && c.state === "running" ? ` · up ${dur(age(c.started_at))}` : ""} · ${c.restarts || 0} restarts${c.health ? ` · ${esc(c.health)}` : ""}</div>`).join("")}
+      ${ctrs.map(c => `<div class="ctr"><span title="${esc(c.name)}">${esc(cname(c))}</span> · ${esc(c.state)}${c.started_at && c.state === "running" ? ` · up ${dur(age(c.started_at))}` : ""} · ${c.restarts || 0} restarts${c.health ? ` · ${esc(c.health)}` : ""}</div>`).join("")}
       ${prbs.map(p => `<div class="ctr">${led(p.status === "up" ? "ok" : p.status === "down" ? "down" : "unknown")} ${link(`${S.kuma_url}/dashboard/${p.id}`, esc(p.name))} · ${p.ping ?? "—"} ms · ${p.uptime_24h ?? "—"} % 24 h</div>`).join("")}</details>`;
   };
   const other = S.other_containers || [];
@@ -363,7 +380,7 @@ function foot() {
 const RANKS = ["ok", "maintenance", "degraded", "down"];
 const worst = list => list.reduce((a, b) => RANKS.indexOf(b) > RANKS.indexOf(a) ? b : a, "ok");
 const KEY_BLOCK = [["temp:", "server"], ["fill:", "server"], ["smart:", "server"], ["dkms", "server"], ["backup:", "backups"],
-  ["apt-", "updates"], ["kev:", "security"], ["hermes:", "hermes"], ["ts:", "tailscale"]];
+  ["apt-", "updates"], ["kev:", "security"], ["crowdsec", "security"], ["hermes:", "hermes"], ["ts:", "tailscale"]];
 const levelOf = id => worst(S.overall.problems.filter(p => (KEY_BLOCK.find(([k]) => (p.key || "").startsWith(k)) || [])[1] === id).map(p => p.level));
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const SUMMARY = {
@@ -393,7 +410,8 @@ const SUMMARY = {
   },
   security: () => {
     const kev = S.overall.problems.filter(p => (p.key || "").startsWith("kev:")).length, v = S.security.vpn;
-    return [v && v.ip ? levelOf("security") : "degraded", `${kev ? `⚠ ${kev} KEV hit${kev > 1 ? "s" : ""}` : "no KEV hit"} · ${v && v.ip ? `VPN ${v.country}` : "VPN down"}`];
+    const cs = S.security.crowdsec, csTxt = !cs ? "" : !cs.running ? " · CrowdSec down" : ` · ${cs.simulation ? "CrowdSec test week" : `${cs.local} banned`}`;
+    return [v && v.ip ? levelOf("security") : "degraded", `${kev ? `⚠ ${kev} KEV hit${kev > 1 ? "s" : ""}` : "no KEV hit"} · ${v && v.ip ? `VPN ${v.country}` : "VPN down"}${csTxt}`];
   },
   tailscale: () => [levelOf("tailscale"), `${S.tailscale.devices.filter(d => d.online).length}/${S.tailscale.devices.length} online`],
   containers: () => {
